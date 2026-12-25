@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>UMX定时合成</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#f4f6fb;color:#1e2630;padding-bottom:96px}
+header{background:linear-gradient(135deg,#1450c8,#2b7fff);color:#fff;padding:16px}header h1{margin:0;font-size:20px}header p{margin:6px 0 0;font-size:13px;opacity:.92;line-height:1.5}
+section{background:#fff;margin:12px;border-radius:14px;padding:14px;box-shadow:0 1px 4px rgba(20,40,90,.08)}section h2{margin:0 0 10px;font-size:16px}
+input{width:100%;padding:12px;border:1px solid #d5dbe8;border-radius:10px;font-size:16px;margin:0 0 10px;background:#fff}
+.row{display:flex;gap:8px}.row>*{flex:1}
+button{border:0;border-radius:10px;padding:12px 10px;font-size:15px;background:#1450c8;color:#fff}button.ghost{background:#eef2fb;color:#1450c8}button:disabled{opacity:.45}
+.card{border:1px solid #e3e8f2;border-radius:12px;padding:10px;margin:0 0 10px}.card .name{font-weight:600}.card .ops{display:flex;gap:8px;margin-top:8px}.card .ops button{flex:1;padding:9px}
+#log{background:#0b1220;color:#4ade80;border-radius:12px;padding:12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.7;height:280px;overflow-y:auto;white-space:pre-wrap;word-break:break-all}
+.tip{font-size:13px;color:#5b6b82;line-height:1.7}.warn{color:#b45309}
+.bottombar{position:fixed;left:0;right:0;bottom:0;background:#fff;padding:12px;box-shadow:0 -2px 12px rgba(20,40,90,.14);display:flex;gap:10px}
+.bottombar button{flex:1;padding:16px;font-size:18px;font-weight:700;border-radius:14px}#btnStop{background:#dc2626}
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/5.7.2/ethers.umd.min.js"></script>
+</head>
+<body>
+<header><h1>UMX 定时合成</h1>
+<p>《星珩》限量2000份，材料《小晶龙》×2+《火晶龙》×1=1份，全民合成 20:00–22:00，每uid限一次。密码只存本机浏览器。</p></header>
+
+<section><h2>1. 账号</h2>
+<input id="accPhone" type="tel" inputmode="numeric" placeholder="手机号">
+<input id="accPwd" type="password" placeholder="登录密码">
+<input id="accTradePwd" type="password" placeholder="UMX交易密码（合成签名用）">
+<button id="btnAddAcc" style="width:100%">添加账号</button>
+<div id="accList" style="margin-top:12px"></div>
+<p class="tip">合成请求要交易密码签名，填错合成会报密码错误。先测登录确认账号能登。</p>
+</section>
+
+<section><h2>2. 微信推送</h2>
+<input id="sptInput" placeholder="WxPusher SPT（双微信逗号隔开）">
+<button id="btnTestPush" class="ghost" style="width:100%">测试推送</button>
+</section>
+
+<section><h2>3. 定时合成《星珩》</h2>
+<div class="row"><input id="synthStart" value="20:00"><input id="synthEnd" value="22:00"></div>
+<input id="productId" placeholder="目标藏品productId（查活动自动填，可手填）">
+<input id="formulaId" placeholder="合成formulaId（查活动自动填，可手填）">
+<input id="synthPath" value="/api/business/forge-compose/create">
+<button id="btnCheck" class="ghost" style="width:100%">查活动（找productId和formulaId）</button>
+<p class="tip" id="countdown">未武装</p>
+<p class="tip warn">停止判定：合成成功立即停并微信推送；到22:00自动停；材料不足直接停。保持页面前台、别锁屏、关VPN。</p>
+</section>
+
+<section><h2>日志</h2><div id="log"></div></section>
+
+<div class="bottombar"><button id="btnStart">定时合成</button><button id="btnStop" disabled>停止</button></div>
+
+<script>
+"use strict";
+var API="https://api.umxverse.com";
+var LS="umx_synth_v1";
+var state=load(), running=false, timer=null, wakeLock=null;
+function load(){try{var s=JSON.parse(localStorage.getItem(LS)||"null");if(s&&s.accounts)return s;}catch(e){}
+ return {accounts:[],spts:"",synth:{start:"20:00",end:"22:00",productId:"",formulaId:"",path:"/api/business/forge-compose/create"}};}
+function save(){state.spts=$("sptInput").value.trim();
+ state.synth={start:$("synthStart").value||"20:00",end:$("synthEnd").value||"22:00",productId:$("productId").value.trim(),formulaId:$("formulaId").value.trim(),path:$("synthPath").value.trim()||"/api/business/forge-compose/create"};
+ localStorage.setItem(LS,JSON.stringify(state));}
+function $(id){return document.getElementById(id);}
+function mask(p){p=String(p||"");return p.length>=7?p.slice(0,3)+"****"+p.slice(-4):p;}
+function now(){var d=new Date(),z=function(n){return(n<10?"0":"")+n;};return z(d.getHours())+":"+z(d.getMinutes())+":"+z(d.getSeconds());}
+function log(m){var el=$("log");el.textContent+="["+now()+"] "+m+"\n";el.scrollTop=el.scrollHeight;}
+function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
+function msgOf(r){return (r&&(r.message||r.msg))||JSON.stringify(r).slice(0,200);}
+function sorted(o){var k=Object.keys(o).sort(),r={};k.forEach(function(x){r[x]=o[x];});return r;}
+function nonce(){var t="ABCDEFGHIJKMNPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz1234567890",r="";for(var i=0;i<32;i++)r+=t.charAt(Math.floor(Math.random()*t.length));return r;}
+
+async function api(method,path,body,acc,sign){
+ var url=API+path.replace(/^\/api/,"");
+ var headers={"Content-Type":"application/json"};
+ if(acc&&acc._token)headers["x-token"]=acc._token;
+ if(acc&&acc._userId)headers["x-sender"]=acc._userId;
+ if(sign&&acc){
+   if(!acc._priv)throw new Error("没拿到私钥，先测登录");
+   var plain=CryptoJS.AES.decrypt(acc._priv,acc.tradePwd).toString(CryptoJS.enc.Utf8);
+   if(!plain)throw new Error("交易密码错误（私钥解不开）");
+   var p={"x-nonce":nonce(),"x-version":"1.0","x-timestamp":Date.now(),"x-sender":acc._userId,"x-section-id":""};
+   var uri=path.replace(/^\/api/,"");
+   var y={URI:uri,method:method.toUpperCase(),header:JSON.stringify(sorted(p)),parameters:"",body:""};
+   var hash=ethers.utils.keccak256(ethers.utils.toUtf8Bytes(JSON.stringify(sorted(y))));
+   var sig=new ethers.Wallet(plain)._signingKey().signDigest(hash);
+   p["x-signature"]=ethers.utils.joinSignature(sig).slice(2);
+   Object.assign(headers,p);
+ }
+ var opt={method:method,headers:headers};
+ if(method!=="GET"&&body!==undefined)opt.body=JSON.stringify(body||{});
+ var resp;
+ try{resp=await fetch(url,opt);}catch(e){throw new Error("网络失败 "+path+"："+e.message);}
+ var text=await resp.text(),data;
+ try{data=JSON.parse(text);}catch(e){throw new Error("非JSON "+path+" HTTP "+resp.status+"："+text.slice(0,120));}
+ return data;
+}
+async function login(acc){
+ var phone="86"+acc.phone;
+ var enc=CryptoJS.AES.encrypt(acc.pwd,phone).toString();
+ var r=await api("POST","/api/user/password/login",{phone:phone,password:enc,type:"UMX"},null,false);
+ if(!r||Number(r.code)!==200)throw new Error("登录失败："+msgOf(r));
+ acc._token=r.data.token;acc._userId=r.data.userId;acc._priv=r.data.privateKey;
+ log(mask(acc.phone)+" 登录成功 uid="+String(r.data.userId).slice(0,10)+"… 私钥"+(acc._priv?"已拿到":"缺失"));
+ return r;
+}
+async function ensureLogin(acc){if(!acc._token)await login(acc);}
+
+async function wxPush(content){
+ var spts=$("sptInput").value.split(/[,，\s]+/).filter(Boolean);
+ if(!spts.length){log("未填SPT，跳过微信推送");return;}
+ content=content.replace(/\//g,"");
+ for(var i=0;i<spts.length;i++){
+  try{var r=await fetch("https://wxpusher.zjiecode.com/api/send/message/"+spts[i]+"/"+encodeURIComponent(content));
+   var j=await r.json();log("微信推送"+(i+1)+"："+(Number(j.code)===1000?"成功 code 1000":"返回 "+JSON.stringify(j).slice(0,120)));}
+  catch(e){log("微信推送"+(i+1)+"失败："+e.message);}
+ }
+}
+
+function render(){
+ $("sptInput").value=state.spts||"";
+ $("synthStart").value=state.synth.start;$("synthEnd").value=state.synth.end;
+ $("productId").value=state.synth.productId;$("formulaId").value=state.synth.formulaId;$("synthPath").value=state.synth.path;
+ $("accList").innerHTML=state.accounts.map(function(a,i){
+  return '<div class="card"><div class="name">'+mask(a.phone)+(a.enabled?"":"（已停用）")+'</div>'+
+  '<div class="ops"><button class="ghost" data-act="test" data-i="'+i+'">测登录</button>'+
+  '<button class="ghost" data-act="toggle" data-i="'+i+'">'+(a.enabled?"停用":"启用")+'</button>'+
+  '<button class="ghost" data-act="del" data-i="'+i+'">删除</button></div></div>';}).join("");
+ Array.prototype.forEach.call($("accList").querySelectorAll("button"),function(b){
+  b.onclick=async function(){var i=Number(b.dataset.i),a=state.accounts[i];
+   if(b.dataset.act==="del"){state.accounts.splice(i,1);save();render();}
+   else if(b.dataset.act==="toggle"){a.enabled=!a.enabled;save();render();}
+   else{try{a._token=null;await login(a);}catch(e){log(mask(a.phone)+" "+e.message);}}};});
+}
+
+async function checkActivity(){
+ save();
+ var accs=state.accounts.filter(function(a){return a.enabled;});
+ if(!accs.length){log("查活动：先添加账号");return;}
+ var acc=accs[0];
+ try{
+  await ensureLogin(acc);
+  var pid=$("productId").value.trim();
+  var paths=[];
+  if(pid)paths.push("/api/business/forge-compose/formulas/"+pid);
+  paths.push("/api/business/forge-compose/formulas/0");
+  for(var i=0;i<paths.length;i++){
+   log("查活动 GET "+paths[i]+" …");
+   var r=await api("GET",paths[i],undefined,acc,false);
+   log(paths[i]+" 返回："+JSON.stringify(r).slice(0,900));
+   var txt=JSON.stringify(r);
+   if(txt.indexOf("星珩")>=0){log("返回里找到星珩，看上面原始返回把productId和formulaId填上");return;}
+  }
+  log("没直接看到星珩。把上面原始返回截图发我，或在UMX合成页地址里找productId和formulaId手填");
+ }catch(e){log("查活动失败："+e.message);}
+}
+
+async function synthOnce(acc,sy){
+ var pid=isNaN(Number(sy.productId))?sy.productId:Number(sy.productId);
+ var fid=isNaN(Number(sy.formulaId))?sy.formulaId:Number(sy.formulaId);
+ var groups=[];
+ if(sy.productId&&sy.formulaId){
+  var fr=await api("GET","/api/business/forge-compose/formula/"+sy.productId+"/"+sy.formulaId,undefined,acc,false);
+  log("formula返回："+JSON.stringify(fr).slice(0,600));
+  if(fr&&Number(fr.code)===200&&fr.data&&fr.data.groups)groups=fr.data.groups;
+ }
+ var data=[];
+ for(var i=0;i<groups.length;i++){
+  var g=groups[i];
+  var gr=await api("GET","/api/business/forge-compose/group/"+g.id,undefined,acc,false);
+  var items=(gr&&gr.data&&gr.data.items)||[];
+  var pick=null;
+  for(var j=0;j<items.length;j++){if(items[j].number<=items[j].totalNumber){pick=items[j];break;}}
+  if(!pick)throw new Error("材料不足：group "+g.id+" 没有够量的材料");
+  data.push(pick.series?{groupId:g.id,seriesId:pick.seriesId}:{groupId:g.id,productId:pick.productId});
+ }
+ var body={composeProductId:pid,composeFormulaId:fid,userAddress:acc._userId||null,data:data,number:1};
+ log(mask(acc.phone)+" 合成请求："+JSON.stringify(body));
+ return await api("POST",sy.path,body,acc,true);
+}
+
+async function worker(acc,sy,endTs,shared){
+ var label=mask(acc.phone),lastErr="",lastLog=0;
+ while(running&&!shared.done&&Date.now()<endTs){
+  try{
+   await ensureLogin(acc);
+   var r=await synthOnce(acc,sy);
+   if(r&&Number(r.code)===200){
+    shared.done=true;
+    log(label+" 合成成功！返回："+JSON.stringify(r).slice(0,400));
+    wxPush("合成成功 · 星珩 · UMX\n账号 "+label+"\n材料 小晶龙x2加火晶龙x1\n时间 "+now());
+    return;
+   }
+   var m=msgOf(r);
+   if(/材料不足|不足|不够|没有.*材料/.test(m)){log(label+" 合成停止："+m);wxPush("合成停止材料不足 · 星珩 · UMX\n账号 "+label+"\n"+m);return;}
+   if(/已结束|活动结束|已售罄|已满|限.*一次|已参与/.test(m)){log(label+" 合成停止："+m);shared.done=true;return;}
+   var t=Date.now();
+   if(m!==lastErr||t-lastLog>5000){log(label+" 合成未成："+m+"（连打中）");lastErr=m;lastLog=t;}
+   await sleep(/频繁|非法/.test(m)?2500:(/未开始|未到/.test(m)?1000:200));
+  }catch(e){
+   if(/材料不足/.test(e.message)){log(label+" 合成停止："+e.message);wxPush("合成停止材料不足 · 星珩 · UMX\n账号 "+label+"\n"+e.message);return;}
+   if(/401|登录/.test(e.message))acc._token=null;
+   var t2=Date.now();
+   if(e.message!==lastErr||t2-lastLog>5000){log(label+" 合成请求失败："+e.message+"（连打中）");lastErr=e.message;lastLog=t2;}
+   await sleep(/频繁|非法/.test(e.message)?2500:500);
+  }
+ }
+}
+function timeToday(s){var p=s.split(":"),d=new Date();d.setHours(Number(p[0]),Number(p[1]||0),0,0);return d;}
+async function startSynth(){
+ save();var sy=state.synth;
+ var accs=state.accounts.filter(function(a){return a.enabled;});
+ if(!accs.length){log("先添加账号");return;}
+ if(!sy.productId||!sy.formulaId)log("警告：productId/formulaId为空，先点查活动填上，不然合成大概率失败");
+ var startD=timeToday(sy.start),endD=timeToday(sy.end);
+ if(endD<=startD)endD=new Date(endD.getTime()+86400000);
+ if(Date.now()>=endD.getTime()){log("结束时间已过，改时间再开");return;}
+ running=true;$("btnStart").disabled=true;$("btnStop").disabled=false;
+ try{if(navigator.wakeLock)wakeLock=await navigator.wakeLock.request("screen");}catch(e){}
+ log("定时合成已武装：星珩，"+sy.start+"开始、"+sy.end+"结束，成功或到结束自动停");
+ var shared={done:false};
+ timer=setInterval(function(){
+  var ms=startD.getTime()-Date.now();
+  if(ms>0){var s=Math.ceil(ms/1000);$("countdown").textContent="距合成开始 "+Math.floor(s/60)+"分"+(s%60)+"秒";}
+  else if(Date.now()<endD.getTime()){var s2=Math.ceil((endD.getTime()-Date.now())/1000);$("countdown").textContent="合成进行中，距结束 "+Math.floor(s2/60)+"分"+(s2%60)+"秒";}
+  else $("countdown").textContent="合成已结束";},500);
+ accs.forEach(function(a){ensureLogin(a).then(function(){log(mask(a.phone)+" 预登录成功");}).catch(function(e){log(mask(a.phone)+" 预登录失败："+e.message);});});
+ while(running&&Date.now()<startD.getTime())await sleep(200);
+ if(running&&Date.now()<endD.getTime()){
+  log("合成开始连打：每号2路间隔200毫秒，频繁退避2.5秒");
+  var jobs=[];accs.forEach(function(a){for(var k=0;k<2;k++)jobs.push(worker(a,sy,endD.getTime(),shared));});
+  await Promise.all(jobs);
+ }
+ if(timer){clearInterval(timer);timer=null;}
+ if(running&&!shared.done&&Date.now()>=endD.getTime()){
+  log("合成结束时间到（"+sy.end+"），自动停止");
+  wxPush("合成结束 · 星珩 · UMX\n到结束时间自动停止，未确认合成成功，看页面日志");}
+ running=false;$("btnStart").disabled=false;$("btnStop").disabled=true;
+ $("countdown").textContent=shared.done?"合成成功，已停止":"合成已停止";
+}
+$("btnAddAcc").onclick=function(){
+ var phone=$("accPhone").value.trim(),pwd=$("accPwd").value,trade=$("accTradePwd").value;
+ if(!phone||!pwd){log("手机号和登录密码都要填");return;}
+ state.accounts.push({phone:phone,pwd:pwd,tradePwd:trade,enabled:true});
+ $("accPhone").value="";$("accPwd").value="";$("accTradePwd").value="";
+ save();render();log("已添加账号 "+mask(phone)+"，点测登录验证");};
+$("btnTestPush").onclick=async function(){save();await wxPush("UMX合成测试推送 · "+now()+"\n收到说明微信推送正常");};
+$("btnCheck").onclick=checkActivity;
+$("btnStart").onclick=startSynth;
+$("btnStop").onclick=function(){running=false;$("btnStart").disabled=false;$("btnStop").disabled=true;log("已点停止");};
+["sptInput","synthStart","synthEnd","productId","formulaId","synthPath"].forEach(function(id){$(id).onchange=save;});
+render();
+log("页面就绪。加账号测登录，查活动填productId和formulaId，20:00前点定时合成武装。");
+</script>
+</body>
+</html>
