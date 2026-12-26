@@ -60,9 +60,10 @@ button{border:0;border-radius:10px;padding:12px 10px;font-size:15px;background:#
 "use strict";
 var API="https://api.umxverse.com";
 var LS="umx_synth_v1";
+var DEF_PID="8acb833aa298d3e101a2b176c0ef767f"; // 箕水豹空投卡 workId
 var state=load(), running=false, timer=null, wakeLock=null;
-function load(){try{var s=JSON.parse(localStorage.getItem(LS)||"null");if(s&&s.accounts){if(s.synth&&s.synth.start==="20:00"&&s.synth.end==="22:00"){s.synth.start="18:00";s.synth.end="20:00";s.synth.productId="";s.synth.formulaId="";}return s;}}catch(e){}
- return {accounts:[],spts:"",synth:{start:"18:00",end:"20:00",productId:"",formulaId:"",path:"/api/business/forge-compose/create"}};}
+function load(){try{var s=JSON.parse(localStorage.getItem(LS)||"null");if(s&&s.accounts){if(s.synth&&s.synth.start==="20:00"&&s.synth.end==="22:00"){s.synth.start="18:00";s.synth.end="20:00";s.synth.productId=DEF_PID;s.synth.formulaId="";}if(s.synth&&!s.synth.productId)s.synth.productId=DEF_PID;return s;}}catch(e){}
+ return {accounts:[],spts:"",synth:{start:"18:00",end:"20:00",productId:DEF_PID,formulaId:"",path:"/api/business/forge-compose/create"}};}
 function save(){state.spts=$("sptInput").value.trim();
  state.synth={start:$("synthStart").value||"18:00",end:$("synthEnd").value||"20:00",productId:$("productId").value.trim(),formulaId:$("formulaId").value.trim(),path:$("synthPath").value.trim()||"/api/business/forge-compose/create"};
  localStorage.setItem(LS,JSON.stringify(state));}
@@ -151,6 +152,14 @@ function findActivity(node,depth){
  }
  return null;
 }
+function findFormula(r,pid){
+ var d=r&&r.data;
+ var arr=Array.isArray(d)?d:(d&&Array.isArray(d.list)?d.list:(d?[d]:[]));
+ for(var i=0;i<arr.length;i++){var n=arr[i];
+  var fid=n&&(n.composeFormulaId||n.formulaId||n.formula_id||n.id);
+  if(fid)return {productId:String(pid),formulaId:String(fid)};}
+ return null;
+}
 async function checkActivity(){
  save();
  var accs=state.accounts.filter(function(a){return a.enabled;});
@@ -158,15 +167,14 @@ async function checkActivity(){
  var acc=accs[0];
  try{
   await ensureLogin(acc);
-  var pid=$("productId").value.trim();
-  var paths=[];
-  if(pid)paths.push("/api/business/forge-compose/formulas/"+pid);
-  paths.push("/api/business/forge-compose/formulas/0");
+  var pid=$("productId").value.trim()||DEF_PID;
+  $("productId").value=pid;
+  var paths=["/api/business/forge-compose/formulas/"+pid];
   for(var i=0;i<paths.length;i++){
    log("查活动 GET "+paths[i]+" …");
    var r=await api("GET",paths[i],undefined,acc,false);
    log(paths[i]+" 返回："+JSON.stringify(r).slice(0,900));
-   var hit=findActivity(r,0);
+   var hit=findActivity(r,0)||findFormula(r,pid);
    if(hit){$("productId").value=hit.productId;$("formulaId").value=hit.formulaId;save();
     log("查活动成功：productId="+hit.productId+" formulaId="+hit.formulaId+" 已自动填好");return hit;}
   }
