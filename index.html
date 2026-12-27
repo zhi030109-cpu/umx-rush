@@ -111,16 +111,54 @@ async function api(method,path,body,acc,sign){
  try{data=JSON.parse(text);}catch(e){throw new Error("非JSON "+path+" HTTP "+resp.status+"："+text.slice(0,120));}
  return data;
 }
-async function login(acc){
- var phone="86"+acc.phone;
- var enc=CryptoJS.AES.encrypt(acc.pwd,phone).toString();
- var r=await api("POST","/api/user/password/login",{phone:phone,password:enc,type:"UMX"},null,false);
- if(!r||Number(r.code)!==200)throw new Error("登录失败："+msgOf(r));
- acc._token=r.data.token;acc._userId=r.data.userId;acc._priv=r.data.privateKey;
- log(mask(acc.phone)+" 登录成功 uid="+String(r.data.userId).slice(0,10)+"… 私钥"+(acc._priv?"已拿到":"缺失"));
- return r;
+function findField(o,names,depth){
+ if(!o||typeof o!=="object"||depth>4)return "";
+ for(var i=0;i<names.length;i++){if(o[names[i]])return o[names[i]];}
+ var ks=Object.keys(o);
+ for(var j=0;j<ks.length;j++){var v=findField(o[ks[j]],names,depth+1);if(v)return v;}
+ return "";
 }
-async function ensureLogin(acc){if(!acc._token)await login(acc);}
+function keyPaths(o,prefix,depth,out){
+ if(!o||typeof o!=="object"||depth>3)return out;
+ Object.keys(o).forEach(function(k){var path=prefix?prefix+"."+k:k;out.push(path);if(o[k]&&typeof o[k]==="object"&&!Array.isArray(o[k]))keyPaths(o[k],path,depth+1,out);});
+ return out;
+}
+async function login(acc){
+ if(acc._loginP)return acc._loginP;
+ acc._loginP=(async function(){
+  var phone="86"+acc.phone;
+  var enc=CryptoJS.AES.encrypt(acc.pwd,phone).toString();
+  var r=await api("POST","/api/user/password/login",{phone:phone,password:enc,type:"UMX"},null,false);
+  if(!r||Number(r.code)!==200)throw new Error("登录失败停该号："+msgOf(r));
+  var d=r.data||r;
+  log(mask(acc.phone)+" 登录响应字段 "+keyPaths(d,"",0,[]).join(","));
+  acc._token=findField(d,["token","accessToken","userToken"],0);
+  acc._userId=findField(d,["userId","uid","address","userAddress"],0);
+  acc._priv=findField(d,["privateKey","encryptPrivateKey","private_key"],0);
+  if(acc._token&&(!acc._userId||!acc._priv)){
+   try{
+    var ur=await api("GET","/api/user/userInfo",undefined,acc,false);
+    var ud=(ur&&ur.data)||ur||{};
+    log(mask(acc.phone)+" userInfo字段 "+keyPaths(ud,"",0,[]).join(","));
+    if(!acc._userId)acc._userId=findField(ud,["userId","uid","address","userAddress"],0);
+    if(!acc._priv)acc._priv=findField(ud,["privateKey","encryptPrivateKey","private_key"],0);
+    if(!acc._token)acc._token=findField(ud,["token","accessToken","userToken"],0);
+   }catch(e){log(mask(acc.phone)+" userInfo补查失败："+e.message);}
+  }
+  if(!acc._token||!acc._userId||!acc._priv){
+   var miss=[!acc._token?"token":"",!acc._userId?"uid":"",!acc._priv?"私钥":""].filter(Boolean).join("/");
+   acc._token="";throw new Error("登录字段缺失停该号："+miss+"，看上面响应字段名");
+  }
+  if(acc.tradePwd){
+   var plain="";try{plain=CryptoJS.AES.decrypt(acc._priv,acc.tradePwd).toString(CryptoJS.enc.Utf8);}catch(e){}
+   if(!plain){acc._token="";throw new Error("交易密码解不开私钥停该号");}
+  }
+  log(mask(acc.phone)+" 登录成功 uid="+String(acc._userId).slice(0,10)+"… 私钥已拿到");
+  return r;
+ })();
+ try{return await acc._loginP;}finally{acc._loginP=null;}
+}
+async function ensureLogin(acc){if(!acc._token||!acc._userId||!acc._priv)await login(acc);}
 
 async function wxPush(content,url){
  var spts=$("sptInput").value.split(/[,，\s]+/).filter(Boolean);
@@ -247,6 +285,7 @@ async function worker(acc,sy,endTs,shared){
    if(m!==lastErr||t-lastLog>5000){log(label+" 合成未成："+m+"（连打中）");lastErr=m;lastLog=t;}
    await sleep(/频繁|非法/.test(m)?2500:(/未开始|未到/.test(m)?1000:200));
   }catch(e){
+   if(/登录|私钥|交易密码/.test(e.message)){log(label+" 合成停止："+e.message);acc._done=true;return;}
    if(/材料不足/.test(e.message)){log(label+" 合成停止："+e.message);wxPush("合成停止材料不足 · 箕水豹·青龙·星宿 · UMX\n账号 "+label+"\n"+e.message);return;}
    if(/401|登录/.test(e.message))acc._token=null;
    var t2=Date.now();
@@ -354,7 +393,7 @@ async function startFirst(){
    if(ms>0)$("firstCountdown").textContent="距首发开始 "+Math.floor(ms/60000)+"分"+Math.floor(ms%60000/1000)+"秒";
    else if(Date.now()<endD.getTime())$("firstCountdown").textContent="首发进行中，距结束 "+Math.floor((endD.getTime()-Date.now())/60000)+"分";
    else $("firstCountdown").textContent="首发已结束";},500);
- accs.forEach(function(a){a._firstDone=false;ensureLogin(a).catch(function(e){log(mask(a.phone)+" 提前登录失败："+e.message);});});
+ accs.forEach(function(a){a._firstDone=false;ensureLogin(a).catch(function(e){a._firstDone=true;log(mask(a.phone)+" 提前登录失败停该号："+e.message);});});
  while(firstRunning&&Date.now()<startD.getTime())await sleep(200);
  if(firstRunning&&Date.now()<endD.getTime()){
    log("首发开始连打：每号2路间隔200毫秒，频繁不退避，汇付提取链接");
@@ -380,7 +419,7 @@ $("btnCheck").onclick=checkActivity;
 $("btnStart").onclick=startSynth;
 $("btnStop").onclick=function(){running=false;$("btnStart").disabled=false;$("btnStop").disabled=true;log("已点停止");};
 ["sptInput","synthStart","synthEnd","productId","formulaId","synthPath"].forEach(function(id){$(id).onchange=save;});
-(function(){var d=new Date();d.setHours(20,0,0,0);$("firstStart").value=dtLocal(d);d.setHours(21,0,0,0);$("firstEnd").value=dtLocal(d);})();
+(function(){var d=new Date();d.setHours(21,30,0,0);$("firstStart").value=dtLocal(d);d=new Date(d.getTime()+86400000);$("firstEnd").value=dtLocal(d);})();
 render();
 log("页面就绪。加账号测登录，查活动填productId和formulaId，18:00前点定时合成武装。");
 </script>
