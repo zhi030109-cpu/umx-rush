@@ -163,9 +163,10 @@ async function ensureLogin(acc){if(!acc._token||!acc._userId||!acc._priv)await l
 async function wxPush(content,url){
  var spts=$("sptInput").value.split(/[,，\s]+/).filter(Boolean);
  if(!spts.length){log("未填SPT，跳过微信推送");return;}
- content=content.replace(/\//g,"");
+ var title=content.replace(/\//g,"");
+ var body=url?'<div style="border:1px solid #eee;border-radius:12px;padding:16px"><h3 style="color:#7b2d8b">'+title+'</h3><p><a href="'+url+'" style="background:#7b2d8b;color:#fff;padding:8px 16px;border-radius:20px;text-decoration:none">查看链接</a></p><p>支付链接 <a href="'+url+'">点此支付</a></p><p>'+new Date().toLocaleString()+'</p></div>':title;
  for(var i=0;i<spts.length;i++){
-  try{var r=await fetch("https://wxpusher.zjiecode.com/api/send/message/"+spts[i]+"/"+encodeURIComponent(url?content+" "+url:content)+(url?"?url="+encodeURIComponent(url):""));
+  try{var r=await fetch("https://wxpusher.zjiecode.com/api/send/message/"+spts[i]+"/"+encodeURIComponent(body)+(url?"?url="+encodeURIComponent(url):""));
    var j=await r.json();log("微信推送"+(i+1)+"："+(Number(j.code)===1000?"成功 code 1000":"返回 "+JSON.stringify(j).slice(0,120)));}
   catch(e){log("微信推送"+(i+1)+"失败："+e.message);}
  }
