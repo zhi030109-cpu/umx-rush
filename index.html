@@ -52,6 +52,16 @@ button{border:0;border-radius:10px;padding:12px 10px;font-size:15px;background:#
 <p class="tip warn">停止判定：合成成功立即停并微信推送；到20:00自动停；材料不足直接停。保持页面前台、别锁屏、关VPN。</p>
 </section>
 
+<section><h2>4. 首发抢购（汇付提取链接）</h2>
+<input id="firstWorkId" value="8acb833aa298d3e101a2b737ff3f6c9a" placeholder="workId">
+<div class="row"><input id="firstNum" type="number" value="1" min="1" placeholder="数量"><input id="firstStart" type="datetime-local" step="1"></div>
+<input id="firstEnd" type="datetime-local" step="1">
+<div class="row"><button id="btnFirst">武装首发</button><button id="btnFirstStop" class="ghost">停首发</button></div>
+<p class="tip" id="firstCountdown">未武装</p>
+<div id="firstPay"></div>
+<p class="tip warn">提前登录并查商品，到点每号2路200毫秒连打，频繁不退避。锁单先微信推送，再提汇付链接推送展示，成功或到结束停。保持前台、别锁屏、关VPN。</p>
+</section>
+
 <section><h2>日志</h2><div id="log"></div></section>
 
 <div class="bottombar"><button id="btnStart">定时合成</button><button id="btnStop" disabled>停止</button></div>
@@ -112,12 +122,12 @@ async function login(acc){
 }
 async function ensureLogin(acc){if(!acc._token)await login(acc);}
 
-async function wxPush(content){
+async function wxPush(content,url){
  var spts=$("sptInput").value.split(/[,，\s]+/).filter(Boolean);
  if(!spts.length){log("未填SPT，跳过微信推送");return;}
  content=content.replace(/\//g,"");
  for(var i=0;i<spts.length;i++){
-  try{var r=await fetch("https://wxpusher.zjiecode.com/api/send/message/"+spts[i]+"/"+encodeURIComponent(content));
+  try{var r=await fetch("https://wxpusher.zjiecode.com/api/send/message/"+spts[i]+"/"+encodeURIComponent(content)+(url?"?url="+encodeURIComponent(url):""));
    var j=await r.json();log("微信推送"+(i+1)+"："+(Number(j.code)===1000?"成功 code 1000":"返回 "+JSON.stringify(j).slice(0,120)));}
   catch(e){log("微信推送"+(i+1)+"失败："+e.message);}
  }
@@ -277,6 +287,88 @@ async function startSynth(){
  running=false;$("btnStart").disabled=false;$("btnStop").disabled=true;
  $("countdown").textContent=shared.done?"合成成功，已停止":"合成已停止";
 }
+
+var firstRunning=false,firstTimer=null;
+function dtLocal(d){var z=function(n){return(n<10?"0":"")+n;};return d.getFullYear()+"-"+z(d.getMonth()+1)+"-"+z(d.getDate())+"T"+z(d.getHours())+":"+z(d.getMinutes())+":"+z(d.getSeconds());}
+function extractPayLink(r){var d=r&&r.data;if(!d)return "";if(typeof d==="string"&&/^https?:/.test(d))return d;if(typeof d.data==="string"&&/^https?:/.test(d.data))return d.data;return (d.orderInfo&&d.orderInfo.jumpUrl)||d.jumpUrl||d.url||d.payUrl||"";}
+async function firstWorker(acc,ctx,endTs){
+ var label=mask(acc.phone),lastErr="",lastLog=0;
+ while(firstRunning&&!acc._firstDone&&Date.now()<endTs){
+  try{
+   await ensureLogin(acc);
+   var m=ctx.market;
+   var body={buyMessage:"",productId:ctx.workId,sellMethod:m.sellMethod||"DIRECT",userAddress:acc._userId||"",payType:"huifuBalance",scene:"nc_activity_h5",referrerUserId:""};
+   var path;
+   if(m.buyFirst||((m.sellMethod||"DIRECT")==="DIRECT"&&Number(m.price)>0)){
+     path="/api/v2/wallet/buy/first/sale";
+     body.number=String(ctx.num);body.integral="";body.totalAmount=(Number(m.price)*ctx.num).toFixed(2);
+   }else path="/api/business/orders/direct/sale/one";
+   var r=await api("POST",path,body,acc,true);
+   if(r&&Number(r.code)===200){
+     acc._firstDone=true;
+     log(label+" 首发锁单成功 返回："+JSON.stringify(r).slice(0,400));
+     await wxPush("UMX首发锁单成功 "+(m.name||ctx.workId)+" 账号"+label+" 汇付链接马上跟上");
+     var link=extractPayLink(r);
+     if(link){
+       $("firstPay").innerHTML='<p class="tip">汇付支付链接：<a href="'+link+'" target="_blank">'+link+'</a></p>';
+       log(label+" 汇付链接 "+link);
+       await wxPush("UMX首发汇付支付链接 "+(m.name||"")+" 点链接付款",link);
+     }else{
+       log(label+" 锁单成功但没提炼到汇付链接，去UMX订单付款，不要重复下单");
+       await wxPush("UMX首发锁单成功没提炼到链接 去App订单付款 账号"+label);
+     }
+     return;
+   }
+   var msg=msgOf(r);
+   if(/已结束|售罄|已满|限购|已购买|已参与/.test(msg)){log(label+" 首发停止："+msg);acc._firstDone=true;return;}
+   var t=Date.now();
+   if(msg!==lastErr||t-lastLog>5000){log(label+" 首发未成："+msg+"（连打中）");lastErr=msg;lastLog=t;}
+  }catch(e){
+   if(/401|登录/.test(e.message))acc._token="";
+   var t2=Date.now();
+   if(e.message!==lastErr||t2-lastLog>5000){log(label+" 首发请求失败："+e.message+"（连打中）");lastErr=e.message;lastLog=t2;}
+  }
+  await sleep(200);
+ }
+}
+async function startFirst(){
+ save();
+ var workId=$("firstWorkId").value.trim(),num=Math.max(1,Number($("firstNum").value)||1);
+ var startD=new Date($("firstStart").value),endD=new Date($("firstEnd").value);
+ if(!workId||isNaN(startD)||isNaN(endD)){log("首发：workId和起止时间都要填");return;}
+ var accs=state.accounts.filter(function(a){return a.enabled;});
+ if(!accs.length){log("先添加账号");return;}
+ if(Date.now()>=endD.getTime()){log("首发结束时间已过，改时间再开");return;}
+ firstRunning=true;$("btnFirst").disabled=true;
+ try{if(navigator.wakeLock)wakeLock=await navigator.wakeLock.request("screen");}catch(e){}
+ var market=null;
+ try{
+   await ensureLogin(accs[0]);
+   var mr=await api("GET","/api/asset/markets/"+workId,undefined,accs[0],false);
+   market=(mr&&mr.data)||mr;
+   log("首发商品 "+(market.name||"")+" 价¥"+(Number(market.price)/100)+" sellMethod="+market.sellMethod+" buyFirst="+!!market.buyFirst+" 状态"+market.saleStatus+" 份数"+market.copies);
+ }catch(e){log("查首发商品失败："+e.message+"，按DIRECT buyFirst打");market={sellMethod:"DIRECT",buyFirst:true,price:0};}
+ log("首发已武装 workId="+workId+" 数量"+num+" "+$("firstStart").value+"开始 "+$("firstEnd").value+"结束");
+ firstTimer=setInterval(function(){
+   var ms=startD.getTime()-Date.now();
+   if(ms>0)$("firstCountdown").textContent="距首发开始 "+Math.floor(ms/60000)+"分"+Math.floor(ms%60000/1000)+"秒";
+   else if(Date.now()<endD.getTime())$("firstCountdown").textContent="首发进行中，距结束 "+Math.floor((endD.getTime()-Date.now())/60000)+"分";
+   else $("firstCountdown").textContent="首发已结束";},500);
+ accs.forEach(function(a){a._firstDone=false;ensureLogin(a).catch(function(e){log(mask(a.phone)+" 提前登录失败："+e.message);});});
+ while(firstRunning&&Date.now()<startD.getTime())await sleep(200);
+ if(firstRunning&&Date.now()<endD.getTime()){
+   log("首发开始连打：每号2路间隔200毫秒，频繁不退避，汇付提取链接");
+   var ctx={workId:workId,num:num,market:market},jobs=[];
+   accs.forEach(function(a){for(var k=0;k<2;k++)jobs.push(firstWorker(a,ctx,endD.getTime()));});
+   await Promise.all(jobs);
+ }
+ if(firstTimer){clearInterval(firstTimer);firstTimer=null;}
+ if(firstRunning&&Date.now()>=endD.getTime()&&!accs.every(function(a){return a._firstDone;})){
+   log("首发结束时间到，自动停止");wxPush("UMX首发结束 未确认抢到 看页面日志");}
+ firstRunning=false;$("btnFirst").disabled=false;$("firstCountdown").textContent="首发已停止";
+}
+$("btnFirst").onclick=startFirst;
+$("btnFirstStop").onclick=function(){firstRunning=false;$("btnFirst").disabled=false;log("首发已点停止");};
 $("btnAddAcc").onclick=function(){
  var phone=$("accPhone").value.trim(),pwd=$("accPwd").value,trade=$("accTradePwd").value;
  if(!phone||!pwd){log("手机号和登录密码都要填");return;}
@@ -288,6 +380,7 @@ $("btnCheck").onclick=checkActivity;
 $("btnStart").onclick=startSynth;
 $("btnStop").onclick=function(){running=false;$("btnStart").disabled=false;$("btnStop").disabled=true;log("已点停止");};
 ["sptInput","synthStart","synthEnd","productId","formulaId","synthPath"].forEach(function(id){$(id).onchange=save;});
+(function(){var d=new Date();d.setHours(20,0,0,0);$("firstStart").value=dtLocal(d);d.setHours(21,0,0,0);$("firstEnd").value=dtLocal(d);})();
 render();
 log("页面就绪。加账号测登录，查活动填productId和formulaId，18:00前点定时合成武装。");
 </script>
