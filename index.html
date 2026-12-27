@@ -165,7 +165,7 @@ async function wxPush(content,url){
  if(!spts.length){log("未填SPT，跳过微信推送");return;}
  content=content.replace(/\//g,"");
  for(var i=0;i<spts.length;i++){
-  try{var r=await fetch("https://wxpusher.zjiecode.com/api/send/message/"+spts[i]+"/"+encodeURIComponent(content)+(url?"?url="+url:""));
+  try{var r=await fetch("https://wxpusher.zjiecode.com/api/send/message",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({spt:spts[i],content:content,summary:content.slice(0,50),contentType:1,url:url||""})});
    var j=await r.json();log("微信推送"+(i+1)+"："+(Number(j.code)===1000?"成功 code 1000":"返回 "+JSON.stringify(j).slice(0,120)));}
   catch(e){log("微信推送"+(i+1)+"失败："+e.message);}
  }
