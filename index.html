@@ -293,7 +293,7 @@ log("页面就绪。加账号测登录，查活动填productId和formulaId，18:
 </script>
 <div id="cardGate" style="position:fixed;inset:0;background:#111827;z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px"><div style="background:#fff;border-radius:16px;padding:24px;width:100%;max-width:360px;text-align:center"><h2>卡密验证</h2><p style="color:#666">输入卡密后使用，30天有效，一机一码</p><input id="cardInput" placeholder="UMX-XXXX-XXXX-XXXX" style="width:100%;padding:12px;border:1px solid #ddd;border-radius:10px;box-sizing:border-box;text-transform:uppercase"><button id="cardBtn" style="width:100%;margin-top:12px;padding:12px;background:#2563eb;color:#fff;border:0;border-radius:10px;font-size:16px">验证</button><p id="cardMsg" style="color:#dc2626"></p></div></div>
 <script>
-(function(){var API='https://card-verify.zhi030109.workers.dev';function dev(){var d=localStorage.getItem('umx_device');if(!d){d=Math.random().toString(36).slice(2)+Date.now();localStorage.setItem('umx_device',d)}return d}
+(function(){var API='https://card-verify.pages.dev';function dev(){var d=localStorage.getItem('umx_device');if(!d){d=Math.random().toString(36).slice(2)+Date.now();localStorage.setItem('umx_device',d)}return d}
 var gate=document.getElementById('cardGate'),msg=document.getElementById('cardMsg');
 var token=localStorage.getItem('umx_token');
 if(token){fetch(API+'/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:token,device:dev()})}).then(r=>r.json()).then(j=>{if(j.ok)gate.remove();else msg.textContent=j.msg||'通行证失效，请重新输入卡密'}).catch(()=>{msg.textContent='验证服务器连不上，检查网络后刷新'})}
