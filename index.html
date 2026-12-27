@@ -38,7 +38,7 @@ button{border:0;border-radius:10px;padding:12px 10px;font-size:15px;background:#
 </section>
 
 <section><h2>2. 微信推送</h2>
-<input id="sptInput" placeholder="WxPusher SPT（双微信逗号隔开）">
+<input id="sptInput" placeholder="WxPusher SPT（双微信逗号隔开）"><input id="wxAppToken" placeholder="WxPusher appToken（标准推送）" value="AT_CHiMqJK6fe3zrKLOMAmXDwPjCiTZqcak"><input id="wxUid" placeholder="WxPusher UID" value="UID_w7V3mEYQT5BBZYJSR18ZxweiWnPm">
 <button id="btnTestPush" class="ghost" style="width:100%">测试推送</button>
 </section>
 
@@ -160,17 +160,7 @@ async function login(acc){
 }
 async function ensureLogin(acc){if(!acc._token||!acc._userId||!acc._priv)await login(acc);}
 
-async function wxPush(content,url){
- var spts=$("sptInput").value.split(/[,，\s]+/).filter(Boolean);
- if(!spts.length){log("未填SPT，跳过微信推送");return;}
- var title=content.replace(/\//g,"");
- var body=url?'<div style="border:1px solid #eee;border-radius:12px;padding:16px"><h3 style="color:#7b2d8b">'+title+'</h3><p><a href="'+url+'" style="background:#7b2d8b;color:#fff;padding:8px 16px;border-radius:20px;text-decoration:none">查看链接</a></p><p>支付链接 <a href="'+url+'">点此支付</a></p><p>'+new Date().toLocaleString()+'</p></div>':title;
- for(var i=0;i<spts.length;i++){
-  try{var r=await fetch("https://wxpusher.zjiecode.com/api/send/message/"+spts[i]+"/"+encodeURIComponent(body)+(url?"?url="+encodeURIComponent(url):""));
-   var j=await r.json();log("微信推送"+(i+1)+"："+(Number(j.code)===1000?"成功 code 1000":"返回 "+JSON.stringify(j).slice(0,120)));}
-  catch(e){log("微信推送"+(i+1)+"失败："+e.message);}
- }
-}
+async function wxPush(content,url){await wxStdPush(String(content).split("\n")[0],wxCardHtml(content,url),url);}
 
 function render(){
  $("sptInput").value=state.spts||"";
@@ -431,5 +421,49 @@ var gate=document.getElementById('cardGate'),msg=document.getElementById('cardMs
 var token=localStorage.getItem('umx_token');
 if(token){fetch(API+'/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:token,device:dev()})}).then(r=>r.json()).then(j=>{if(j.ok)gate.remove();else msg.textContent=j.msg||'通行证失效，请重新输入卡密'}).catch(()=>{msg.textContent='验证服务器连不上，检查网络后刷新'})}
 document.getElementById('cardBtn').onclick=function(){var v=document.getElementById('cardInput').value.trim().toUpperCase();msg.textContent='验证中';fetch(API+'/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({card:v,device:dev()})}).then(r=>r.json()).then(j=>{if(j.ok){localStorage.setItem('umx_token',j.token);gate.remove()}else msg.textContent=j.msg||'验证失败'}).catch(()=>{msg.textContent='验证服务器连不上，检查网络'})}})();
-</script></body>
+</script>
+<script>
+(function(){
+var AT="AT_CHiMqJK6fe3zrKLOMAmXDwPjCiTZqcak",UID="UID_w7V3mEYQT5BBZYJSR18ZxweiWnPm";
+function g(id){return document.getElementById(id);}
+function esc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
+window.wxCardHtml=function(t,url){
+ var lines=String(t).split("\n").filter(function(x){return x.trim();});
+ var title=lines[0]||"推送";
+ var rows=lines.slice(1).map(function(l){
+   var m=l.match(/^(\S{1,8})\s+(.+)$/);
+   if(m)return '<div style="display:flex;justify-content:space-between;gap:16px;padding:7px 0;border-bottom:1px solid #f3e8f7"><span style="color:#888">'+esc(m[1])+'</span><b style="color:#222;text-align:right;word-break:break-all">'+esc(m[2])+'</b></div>';
+   return '<div style="padding:7px 0;border-bottom:1px solid #f3e8f7;color:#333">'+esc(l)+'</div>';
+ }).join("");
+ if(url)rows+='<div style="display:flex;justify-content:space-between;gap:16px;padding:7px 0;border-bottom:1px solid #f3e8f7"><span style="color:#888">支付链接</span><b><a href="'+esc(url)+'" style="color:#7b2d8b">点此支付</a></b></div>';
+ rows+='<div style="display:flex;justify-content:space-between;gap:16px;padding:7px 0"><span style="color:#888">时间</span><b style="color:#222">'+esc(new Date().toLocaleString())+'</b></div>';
+ return '<div style="background:#fff;border:1px solid #eee;border-radius:16px;padding:20px;font-family:sans-serif"><h3 style="color:#6a1b9a;margin:0 0 12px;font-size:18px">'+esc(title)+'</h3><hr style="border:none;border-top:1px solid #eee;margin:0 0 14px">'
+ +(url?'<p style="margin:0 0 14px"><a href="'+esc(url)+'" style="background:#6a1b9a;color:#fff;padding:9px 22px;border-radius:22px;text-decoration:none;display:inline-block">查看链接</a></p>':'')
+ +rows+'</div>';
+};
+function init(){
+ var a=g("wxAppToken"),u=g("wxUid");if(!a||!u)return;
+ try{a.value=localStorage.getItem("wx_appToken")||AT;u.value=localStorage.getItem("wx_uid")||UID;}
+ catch(e){a.value=AT;u.value=UID;}
+ if(a._wxBound)return;a._wxBound=1;
+ ["input","change"].forEach(function(ev){
+  a.addEventListener(ev,function(){try{localStorage.setItem("wx_appToken",a.value.trim());}catch(e){}});
+  u.addEventListener(ev,function(){try{localStorage.setItem("wx_uid",u.value.trim());}catch(e){}});
+ });
+}
+window.wxStdPush=async function(title,html,url){
+ init();
+ var a=g("wxAppToken"),u=g("wxUid");
+ var appToken=a?a.value.trim():AT,uid=u?u.value.trim():UID;
+ if(!appToken||!uid){if(typeof log==="function")log("未填appToken/UID，跳过微信推送");return;}
+ try{
+  var r=await fetch("https://wxpusher.zjiecode.com/api/send/message",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({appToken:appToken,content:html,summary:String(title).slice(0,100),contentType:2,uids:[uid],url:url||""})});
+  var j=await r.json().catch(function(){return{};});
+  if(typeof log==="function")log("微信标准推送 code="+(j.code!==undefined?j.code:r.status)+(j.msg?" "+j.msg:""));
+ }catch(e){if(typeof log==="function")log("微信推送失败："+e.message);}
+};
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init);else init();
+})();
+</script>
+</body>
 </html>
