@@ -443,18 +443,18 @@ window.wxCardHtml=function(t,url){
 };
 function init(){
  var a=g("wxAppToken"),u=g("wxUid");if(!a||!u)return;
- try{localStorage.removeItem("wx_appToken");localStorage.removeItem("wx_uid");a.value="";u.value="";}
- catch(e){a.value=AT;u.value=UID;}
+ if(a._wxInit)return;a._wxInit=1;
+ try{a.value=localStorage.getItem("wx_appToken")||"";u.value=localStorage.getItem("wx_uid")||"";}catch(e){}
  if(a._wxBound)return;a._wxBound=1;
  ["input","change"].forEach(function(ev){
-  a.addEventListener(ev,function(){try{localStorage.removeItem("wx_appToken");}catch(e){}});
-  u.addEventListener(ev,function(){try{localStorage.removeItem("wx_uid");}catch(e){}});
+  a.addEventListener(ev,function(){try{localStorage.setItem("wx_appToken",a.value.trim());}catch(e){}});
+  u.addEventListener(ev,function(){try{localStorage.setItem("wx_uid",u.value.trim());}catch(e){}});
  });
 }
 window.wxStdPush=async function(title,html,url){
  init();
  var a=g("wxAppToken"),u=g("wxUid");
- var appToken=a?a.value.trim():AT,uid=u?u.value.trim():UID;
+ var appToken=a?a.value.trim():"",uid=u?u.value.trim():"";try{if(appToken)localStorage.setItem("wx_appToken",appToken);if(uid)localStorage.setItem("wx_uid",uid);}catch(e){}
  if(!appToken||!uid){if(typeof log==="function")log("未填appToken/UID，跳过微信推送");return;}
  try{
   var r=await fetch("https://wxpusher.zjiecode.com/api/send/message",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({appToken:appToken,content:html,summary:String(title).slice(0,100),contentType:2,uids:[uid],url:url||""})});
