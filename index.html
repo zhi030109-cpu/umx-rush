@@ -38,7 +38,7 @@ button{border:0;border-radius:10px;padding:12px 10px;font-size:15px;background:#
 </section>
 
 <section><h2>2. 微信推送</h2>
-<input id="sptInput" placeholder="WxPusher SPT（双微信逗号隔开）"><input id="wxAppToken" placeholder="WxPusher appToken（标准推送）" value="AT_CHiMqJK6fe3zrKLOMAmXDwPjCiTZqcak"><input id="wxUid" placeholder="WxPusher UID" value="UID_w7V3mEYQT5BBZYJSR18ZxweiWnPm">
+<input id="sptInput" placeholder="WxPusher SPT（双微信逗号隔开）"><input id="wxAppToken" placeholder="WxPusher appToken（标准推送）" value=""><input id="wxUid" placeholder="WxPusher UID" value="">
 <button id="btnTestPush" class="ghost" style="width:100%">测试推送</button>
 </section>
 
@@ -424,7 +424,7 @@ document.getElementById('cardBtn').onclick=function(){var v=document.getElementB
 </script>
 <script>
 (function(){
-var AT="AT_CHiMqJK6fe3zrKLOMAmXDwPjCiTZqcak",UID="UID_w7V3mEYQT5BBZYJSR18ZxweiWnPm";
+var AT="",UID="";
 function g(id){return document.getElementById(id);}
 function esc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
 window.wxCardHtml=function(t,url){
