@@ -443,12 +443,12 @@ window.wxCardHtml=function(t,url){
 };
 function init(){
  var a=g("wxAppToken"),u=g("wxUid");if(!a||!u)return;
- try{a.value=localStorage.getItem("wx_appToken")||AT;u.value=localStorage.getItem("wx_uid")||UID;}
+ try{localStorage.removeItem("wx_appToken");localStorage.removeItem("wx_uid");a.value="";u.value="";}
  catch(e){a.value=AT;u.value=UID;}
  if(a._wxBound)return;a._wxBound=1;
  ["input","change"].forEach(function(ev){
-  a.addEventListener(ev,function(){try{localStorage.setItem("wx_appToken",a.value.trim());}catch(e){}});
-  u.addEventListener(ev,function(){try{localStorage.setItem("wx_uid",u.value.trim());}catch(e){}});
+  a.addEventListener(ev,function(){try{localStorage.removeItem("wx_appToken");}catch(e){}});
+  u.addEventListener(ev,function(){try{localStorage.removeItem("wx_uid");}catch(e){}});
  });
 }
 window.wxStdPush=async function(title,html,url){
